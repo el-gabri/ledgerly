@@ -20,6 +20,8 @@ from .state import Intent
 class LLMBackend(Protocol):
     """What the orchestrator needs from a language model — nothing more."""
 
+    name: str
+
     def classify_intent(self, text: str) -> Intent: ...
 
     def generate(self, system: str, prompt: str, fallback: str) -> str:
@@ -34,7 +36,9 @@ class LLMBackend(Protocol):
 # Ordered list: first matching intent wins. Policy-critical intents are
 # deliberately absent: they are owned by ``policy.py`` and run first.
 _INTENT_PATTERNS: list[tuple[Intent, list[str]]] = [
-    (Intent.PRODUCT, ["transfer limit"]),
+    (Intent.PRODUCT, [
+        "transfer limit", "payment is not working", "payment failed", "why did my payment fail",
+    ]),
     # Task-shaped phrases that would otherwise be shadowed by the possessive
     # ACCOUNT patterns below ("close MY ACCOUNT" is a how-to, not a lookup).
     (Intent.HOW_TO, [
@@ -50,8 +54,7 @@ _INTENT_PATTERNS: list[tuple[Intent, list[str]]] = [
         "overcharg", "double charg", "dispute",
     ]),
     (Intent.HOW_TO, [
-        "how do i", "how to", "how can i", "where do i", "reset my password",
-        "set up", "close my account", "delete my account",
+        "how do i", "how to", "how can i", "where do i", "set up",
     ]),
     (Intent.PRODUCT, [
         "what is", "what are", "does ledgerly", "limit", "policy", "supported",
@@ -145,9 +148,9 @@ class OpenAIBackend:
             label = re.sub(r"[^a-z_]", "", resp.choices[0].message.content.strip().lower())
             if label in _VALID_LABELS:
                 return Intent(label)
-            log_event("llm_classify_invalid_label", label=label)
+            log_event("llm_classify_invalid_label", fallback="offline")
         except Exception as exc:  # noqa: BLE001 — degrade, never crash a turn
-            log_event("llm_classify_error", error=str(exc))
+            log_event("llm_classify_error", error_type=type(exc).__name__, fallback="offline")
         return self._offline.classify_intent(text)
 
     def generate(self, system: str, prompt: str, fallback: str) -> str:
@@ -163,7 +166,7 @@ class OpenAIBackend:
             )
             return resp.choices[0].message.content.strip()
         except Exception as exc:  # noqa: BLE001
-            log_event("llm_generate_error", error=str(exc))
+            log_event("llm_generate_error", error_type=type(exc).__name__, fallback="template")
             return fallback
 
 
@@ -173,5 +176,5 @@ def get_backend() -> LLMBackend:
         try:
             return OpenAIBackend()
         except Exception as exc:  # missing package or key — degrade loudly
-            log_event("llm_backend_fallback", error=str(exc), fallback="offline")
+            log_event("llm_backend_fallback", error_type=type(exc).__name__, fallback="offline")
     return OfflineBackend()

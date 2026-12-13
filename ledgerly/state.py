@@ -79,11 +79,12 @@ class DraftReply:
     content: str
     confidence: float
     citations: list[str] = field(default_factory=list)
+    follow_up: Optional[str] = None
 
 
 @dataclass
 class AgentAttempt:
-    """An immutable record of a responder invocation for a warm handoff."""
+    """A record of a responder invocation for a warm handoff."""
 
     agent: str
     outcome: str  # "reply" | "failure"
@@ -132,6 +133,7 @@ class OrchestratorState(TypedDict, total=False):
     escalation: Optional[Escalation]
     human_active: bool
     awaiting_menu_selection: bool
+    pending_lookup: Optional[str]  # detail requested by the last delivered reply
     selected_category: Optional[str]  # pending category until a concrete question
     # -- per-turn scratch fields (reset at intake) ------------------------
     current_intent: Optional[str]
@@ -139,7 +141,7 @@ class OrchestratorState(TypedDict, total=False):
     draft: Optional[DraftReply]
     vendor_failure: Optional[VendorFailure]
     fallback_attempted: bool
-    pending_escalation: Optional[tuple]  # (trigger, reason)
+    pending_escalation: Optional[tuple[str, str]]  # (trigger, reason)
     gate_decision: Optional[str]
     chaos: Optional[str]  # failure-injection knob, consumed by the vendor node
 
@@ -155,3 +157,23 @@ def last_user_message(state: OrchestratorState) -> str:
         if msg.role == "user":
             return msg.content
     return ""
+
+
+def draft_update(state: OrchestratorState, draft: DraftReply) -> OrchestratorState:
+    """Record one responder's draft and advance it to the gate."""
+    return {
+        "conv_state": ConvState.GATING.value,
+        "events": [
+            transition(state.get("conv_state", ConvState.ROUTING.value), ConvState.AGENT_ACTIVE,
+                       f"dispatched to {draft.agent}"),
+            transition(ConvState.AGENT_ACTIVE.value, ConvState.GATING,
+                       f"{draft.agent} produced a draft reply"),
+        ],
+        "draft": draft,
+        "agent_attempts": [AgentAttempt(
+            agent=draft.agent,
+            outcome="reply",
+            confidence=draft.confidence,
+            citations=draft.citations,
+        )],
+    }

@@ -13,9 +13,9 @@ Two design points matter here:
 """
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-import re
 from typing import Optional
 
 from ..llm import LLMBackend
@@ -27,6 +27,7 @@ from ..state import (
     Intent,
     OrchestratorState,
     VendorFailure,
+    draft_update,
     transition,
 )
 
@@ -91,6 +92,7 @@ _UNKNOWN_TEMPLATE = (
 # common high-risk values a customer may paste into a message before that
 # message leaves Ledgerly. New vendor integrations must use this projection
 # rather than the graph state directly.
+_EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
 _CARD_NUMBER_RE = re.compile(r"(?<![\d+])(?:\d[ -]?){13,19}(?!\d)")
 # Match a complete plus-prefixed international number with 8-15 digits.
 # Apply before CPF/card patterns: an 11-digit international number can also
@@ -98,7 +100,6 @@ _CARD_NUMBER_RE = re.compile(r"(?<![\d+])(?:\d[ -]?){13,19}(?!\d)")
 _INTERNATIONAL_PHONE_RE = re.compile(r"(?<![\w+])\+[1-9]\d{7,14}(?!\w)")
 _PII_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("cpf", re.compile(r"(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)")),
-    ("email", re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)),
     ("phone", re.compile(
         r"(?<!\d)(?:\+?\d{1,3}[ .-]?)?(?:\(?\d{2,3}\)?[ .-]?)?\d{3,5}[ .-]\d{4}(?!\d)"
     )),
@@ -120,8 +121,9 @@ def _passes_luhn(digits: str) -> bool:
 
 def redact_pii(text: str) -> tuple[str, list[str]]:
     """Filter supported PII patterns; this is not complete anonymization."""
-    redacted = text
-    found: list[str] = []
+    # Numeric usernames can also match a CPF or card. Consume the whole email first.
+    redacted, email_count = _EMAIL_RE.subn("[REDACTED_EMAIL]", text)
+    found = ["email"] if email_count else []
 
     if _INTERNATIONAL_PHONE_RE.search(redacted):
         found.append("phone")
@@ -206,6 +208,24 @@ def build_projection(state: OrchestratorState) -> VendorProjection:
     )
 
 
+def _valid_result(result: object) -> bool:
+    """Validate the adapter contract. The gate still judges reply quality."""
+    if not isinstance(result, VendorResult) or not isinstance(result.ok, bool):
+        return False
+    if not result.ok:
+        return (
+            isinstance(result.failure, VendorFailure)
+            and result.failure.kind in ("timeout", "error", "low_confidence")
+        )
+    return (
+        result.failure is None
+        and isinstance(result.content, str)
+        and isinstance(result.confidence, (int, float))
+        and not isinstance(result.confidence, bool)
+        and 0 <= result.confidence <= 1
+    )
+
+
 def make_vendor_node(adapter: VendorAdapter):
     """Build the vendor graph node bound to a concrete adapter."""
 
@@ -229,17 +249,19 @@ def make_vendor_node(adapter: VendorAdapter):
                 kind="timeout" if isinstance(exc, TimeoutError) else "error",
                 detail="vendor adapter raised an exception",
             ))
-        if not result.ok and result.failure is None:
-            failure_source = "incomplete_result"
+        if not _valid_result(result):
+            failure_source = "invalid_result"
             result = VendorResult(ok=False, failure=VendorFailure(
-                kind="error", detail="vendor adapter returned failure without details",
+                kind="error", detail="vendor adapter returned an invalid result",
             ))
-        events = [transition(state.get("conv_state", "ROUTING"), ConvState.AGENT_ACTIVE,
-                             f"dispatched to {adapter.name}")]
 
-        if not result.ok:
-            events.append(transition(ConvState.AGENT_ACTIVE.value, ConvState.FALLBACK,
-                                     f"vendor failure: {result.failure.kind}"))
+        if result.failure is not None:
+            events = [
+                transition(state.get("conv_state", ConvState.ROUTING.value), ConvState.AGENT_ACTIVE,
+                           f"dispatched to {adapter.name}"),
+                transition(ConvState.AGENT_ACTIVE.value, ConvState.FALLBACK,
+                           f"vendor failure: {result.failure.kind}"),
+            ]
             # Adapter error messages may include customer text or credentials.
             # Log safe classifications only, including the recovery destination.
             log_event("vendor_failure", state, adapter=adapter.name,
@@ -257,21 +279,10 @@ def make_vendor_node(adapter: VendorAdapter):
                 "chaos": None,  # knob is consumed either way
             }
 
-        events.append(transition(ConvState.AGENT_ACTIVE.value, ConvState.GATING,
-                                 "vendor produced a draft reply"))
-        log_event("vendor_reply", state, confidence=result.confidence)
-        return {
-            "conv_state": ConvState.GATING.value,
-            "events": events,
-            "draft": DraftReply(agent=adapter.name, content=result.content,
-                                confidence=result.confidence),
-            "agent_attempts": [AgentAttempt(
-                agent=adapter.name,
-                outcome="reply",
-                confidence=result.confidence,
-            )],
-            "chaos": None,
-        }
+        draft = DraftReply(agent=adapter.name, content=result.content,
+                           confidence=result.confidence)
+        log_event("vendor_reply", state, confidence=draft.confidence)
+        return {**draft_update(state, draft), "chaos": None}
 
     return vendor_node
 

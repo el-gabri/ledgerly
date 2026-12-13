@@ -38,6 +38,8 @@ def test_offline_classification(text, expected):
         ("Não reconheço esta cobrança", Intent.FRAUD_CLAIM),
         ("Quero falar com um atendente", Intent.HUMAN_REQUEST),
         ("Let me talk to a human please", Intent.HUMAN_REQUEST),
+        ("Can I talk to an agent?", Intent.HUMAN_REQUEST),
+        ("I want to speak\nto an agent", Intent.HUMAN_REQUEST),
         ("How do I reset my password?", None),  # no rule fires; model decides
     ],
 )
@@ -86,3 +88,16 @@ def test_task_requests_do_not_return_an_account_snapshot(conversation, question,
     assert "recent transactions" not in state["messages"][-1].content
     if intent == "product":
         assert "2,500 USD" in state["messages"][-1].content
+
+
+@pytest.mark.parametrize("text", ["My payment failed", "Why did my payment fail?"])
+def test_payment_support_uses_documented_troubleshooting(conversation, text):
+    state = conversation(text)
+    assert state["messages"][-1].agent == "kb"
+    assert state["draft"].citations == ["payment-failures"]
+
+
+def test_payment_history_stays_with_account_agent(conversation):
+    state = conversation("Show my payments")
+    assert state["messages"][-1].agent == "account"
+    assert "Grocery Mart" in state["messages"][-1].content

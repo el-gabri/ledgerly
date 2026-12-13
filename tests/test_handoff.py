@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from conftest import states_visited
+from ledgerly import handoff
 
 
 def test_fraud_claim_goes_straight_to_human(conversation):
@@ -75,3 +76,28 @@ def test_user_is_told_about_the_handoff(conversation):
     final = state["messages"][-1]
     assert final.role == "assistant"
     assert "specialist" in final.content.lower()
+
+
+def test_hold_counts_only_new_customer_messages(conversation, monkeypatch):
+    counts = []
+
+    def capture(event, state, **fields):
+        if event == "human_hold":
+            counts.append(fields["new_message_count"])
+
+    monkeypatch.setattr(handoff, "log_event", capture)
+    initial = conversation("I want to talk to an agent")
+    first = conversation("I have a receipt")
+    second = conversation("The date is July 12")
+    package = second["escalation"].package
+    assert package["post_handoff_messages"] == [
+        {"role": "user", "agent": None, "content": "I have a receipt"},
+        {"role": "user", "agent": None, "content": "The date is July 12"},
+    ]
+    assert len(first["escalation"].package["post_handoff_messages"]) == 1
+    assert [m["content"] for m in package["transcript"]] == [
+        m.content for m in second["messages"][:-1]
+    ]
+    assert second["events"] == initial["events"]
+    assert second["intent_history"] == initial["intent_history"]
+    assert counts == [1, 1]

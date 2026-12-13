@@ -44,6 +44,11 @@ _RESTRICTED_CASES = [
 ] + [
     ("Não reconheço esta cobrança", Intent.FRAUD_CLAIM),
     ("My card was stolen", Intent.FRAUD_CLAIM),
+    ("I do  not recognize this charge", Intent.FRAUD_CLAIM),
+    ("An unauthorised charge", Intent.FRAUD_CLAIM),
+    ("I see an unrecognised payment", Intent.FRAUD_CLAIM),
+    ("I never authorised this transaction", Intent.FRAUD_CLAIM),
+    ("I will take legal\naction", Intent.LEGAL_THREAT),
     ("I will sue.", Intent.LEGAL_THREAT),
     ("I will contact my lawyer", Intent.LEGAL_THREAT),
 ]

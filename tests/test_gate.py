@@ -30,9 +30,11 @@ def test_empty_vendor_response_escalates_despite_high_confidence(monkeypatch):
 
 
 def test_frustration_escalates_on_second_signal(conversation):
-    """First frustrated message gets an empathetic reply; second escalates."""
+    """The first payment issue gets troubleshooting steps. The second signal escalates."""
     state = conversation("My payment is not working")
     assert state["frustration_count"] == 1
+    assert state["draft"].citations == ["payment-failures"]
+    assert "insufficient balance" in state["messages"][-1].content
     assert state.get("human_active") is not True
 
     state = conversation("This is ridiculous, it's still not working")
@@ -42,7 +44,7 @@ def test_frustration_escalates_on_second_signal(conversation):
 
 
 def test_low_confidence_streak_escalates(conversation):
-    """Two consecutive unclassifiable queries -> vendor hedges twice -> human."""
+    """Two consecutive unclear turns trigger a handoff after concierge clarification."""
     state = conversation("zxcv mumble jumble")
     assert state["low_confidence_streak"] == 1
     state = conversation("qwerty flibber jabber")

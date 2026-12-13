@@ -53,3 +53,41 @@ def test_injected_fixture_and_ambiguous_deposit(tmp_path):
     assert "27.00" in agent.answer("My balance").content
     assert agent.answer("My salary deposit").confidence < 0.5
     assert "pending" in agent.answer("My deposit on 2026-08-12").content
+
+
+@pytest.mark.parametrize("detail", ["2026-07-12", "Salary deposit"])
+def test_deposit_follow_up_uses_requested_detail(conversation, detail):
+    first = conversation("What is the status of my deposit?")
+    assert first["pending_lookup"] == "deposit"
+    state = conversation(detail)
+    assert state["messages"][-2].content == detail
+    assert state["messages"][-1].agent == "account"
+    assert "Salary deposit" in state["messages"][-1].content
+    assert "settled" in state["messages"][-1].content
+    assert state["pending_lookup"] is None
+    assert state["low_confidence_streak"] == 0
+
+
+def test_deposit_prompt_expires_on_topic_change(conversation):
+    conversation("What is the status of my deposit?")
+    product = conversation("What are my transfer limits?")
+    assert product["draft"].citations == ["transfer-limits"]
+    assert product["pending_lookup"] is None
+    assert conversation("2026-07-12")["messages"][-1].agent == "concierge"
+    assert "Salary deposit" not in AccountAgent().answer("My account on 2026-07-12").content
+
+
+def test_unmatched_deposit_follow_up_still_escalates(conversation):
+    conversation("What is the status of my deposit?")
+    state = conversation("2026-08-01")
+    assert state["escalation"].trigger == "low_confidence"
+    assert state["pending_lookup"] is None
+    assert state["agent_attempts"][-1].agent == "account"
+    assert "settled" not in state["draft"].content
+
+
+def test_restricted_claim_overrides_deposit_context(conversation):
+    conversation("What is the status of my deposit?")
+    state = conversation("I didn't authorize this deposit on 2026-07-12")
+    assert state["escalation"].trigger == "restricted_intent"
+    assert len(state["agent_attempts"]) == 1

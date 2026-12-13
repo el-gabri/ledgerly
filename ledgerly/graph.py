@@ -11,6 +11,17 @@ import uuid
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
+from .agents.account import AccountAgent, make_account_node
+from .agents.concierge import concierge_node
+from .agents.kb import KnowledgeBaseAgent, make_kb_node
+from .agents.vendor import MockVendorLLM, VendorAdapter, make_vendor_node, route_after_vendor
+from .gate import gate_node, route_after_gate
+from .handoff import human_hold_node, make_escalate_node
+from .llm import LLMBackend, get_backend
+from .logging_utils import log_event
+from .router import make_router_node, route_after_router
+from .state import ConvState, Message, OrchestratorState, transition
+
 
 def _make_checkpointer() -> MemorySaver:
     """Checkpointer with our state dataclasses explicitly allow-listed.
@@ -34,17 +45,6 @@ def _make_checkpointer() -> MemorySaver:
         return MemorySaver(serde=serde)
     except (ImportError, TypeError):  # older langgraph: no allowlist support
         return MemorySaver()
-
-from .agents.account import AccountAgent, make_account_node
-from .agents.concierge import concierge_node
-from .agents.kb import KnowledgeBaseAgent, make_kb_node
-from .agents.vendor import MockVendorLLM, VendorAdapter, make_vendor_node, route_after_vendor
-from .gate import gate_node, route_after_gate
-from .handoff import human_hold_node, make_escalate_node
-from .llm import LLMBackend, get_backend
-from .logging_utils import log_event
-from .router import make_router_node, route_after_router
-from .state import ConvState, Message, OrchestratorState, transition
 
 
 def _intake_node(state: OrchestratorState) -> dict:
@@ -78,6 +78,7 @@ def _fallback_node(state: OrchestratorState) -> dict:
     log_event("fallback", state, from_agent="vendor", to_agent="kb")
     return {
         "fallback_attempted": True,
+        "active_agent": "kb",
         "events": [transition(ConvState.FALLBACK.value, ConvState.FALLBACK,
                               "retrying with internal KB agent")],
     }
@@ -89,6 +90,7 @@ def _respond_node(state: OrchestratorState) -> dict:
     log_event("reply_delivered", state, agent=draft.agent, confidence=draft.confidence)
     return {
         "conv_state": ConvState.RESPONDED.value,
+        "pending_lookup": draft.follow_up,
         "events": [transition(ConvState.GATING.value, ConvState.RESPONDED,
                               f"reply delivered by {draft.agent}")],
         "messages": [Message(role="assistant", content=draft.content, agent=draft.agent)],
@@ -149,9 +151,9 @@ def run_turn(app, conversation_id: str, text: str, chaos: str | None = None) -> 
     payload: dict = {
         "conversation_id": conversation_id,
         "messages": [Message(role="user", content=text)],
+        # Missing input keys retain their previous checkpoint values.
+        "chaos": chaos,
     }
-    if chaos:
-        payload["chaos"] = chaos
     return app.invoke(payload, config={"configurable": {"thread_id": conversation_id}})
 
 

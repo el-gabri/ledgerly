@@ -17,14 +17,7 @@ from pathlib import Path
 from ..config import KB_TOP_K, KB_WEAK_SCORE, embeddings_mode
 from ..llm import LLMBackend
 from ..logging_utils import log_event
-from ..state import (
-    AgentAttempt,
-    ConvState,
-    DraftReply,
-    OrchestratorState,
-    last_user_message,
-    transition,
-)
+from ..state import DraftReply, OrchestratorState, draft_update, last_user_message
 
 _STOPWORDS = frozenset(
     "a an and are as at be by can do does for from how i in is it my of on or "
@@ -40,7 +33,6 @@ class TfIdfIndex:
     """Minimal TF-IDF / cosine index over a small document corpus."""
 
     def __init__(self, docs: dict[str, str]) -> None:
-        self._docs = docs
         self._doc_vecs: dict[str, dict[str, float]] = {}
         df: Counter = Counter()
         tokenized = {doc_id: _tokenize(text) for doc_id, text in docs.items()}
@@ -164,24 +156,8 @@ def make_kb_node(agent: KnowledgeBaseAgent):
     def kb_node(state: OrchestratorState) -> dict:
         query = last_user_message(state)
         draft = agent.answer(query)
-        current = state.get("conv_state", "ROUTING")
-        events = [
-            transition(current, ConvState.AGENT_ACTIVE, "dispatched to internal KB agent"),
-            transition(ConvState.AGENT_ACTIVE.value, ConvState.GATING,
-                       "KB agent produced a draft reply"),
-        ]
         log_event("kb_reply", state, confidence=draft.confidence,
                   citations=draft.citations, as_fallback=state.get("fallback_attempted", False))
-        return {
-            "conv_state": ConvState.GATING.value,
-            "events": events,
-            "draft": draft,
-            "agent_attempts": [AgentAttempt(
-                agent=draft.agent,
-                outcome="reply",
-                confidence=draft.confidence,
-                citations=draft.citations,
-            )],
-        }
+        return draft_update(state, draft)
 
     return kb_node

@@ -106,14 +106,14 @@ def make_escalate_node(backend: LLMBackend):
             transition(ConvState.ESCALATING.value, ConvState.HUMAN_ACTIVE,
                        "context package delivered to human queue"),
         ]
-        log_event("human_handoff", state, trigger=trigger, reason=reason,
-                  package_summary=package["summary"])
+        log_event("human_handoff", state, trigger=trigger, reason=reason)
 
         return {
             "conv_state": ConvState.HUMAN_ACTIVE.value,
             "events": events,
             "escalation": Escalation(trigger=trigger, reason=reason, package=package),
             "human_active": True,
+            "pending_lookup": None,
             "messages": [Message(
                 role="assistant",
                 content=("I'm connecting you with a support specialist who has "
@@ -129,12 +129,17 @@ def make_escalate_node(backend: LLMBackend):
 def human_hold_node(state: OrchestratorState) -> dict:
     """Keep the handoff package current while the human owns the conversation."""
     update: dict = {}
+    new_messages = []
     escalation = state.get("escalation")
     if escalation:
         package = dict(escalation.package)
         prior_transcript = package.get("transcript", [])
         transcript = _transcript_from_state(state)
-        new_messages = transcript[len(prior_transcript):]
+        # The previous receipt enters the transcript alongside the next user turn.
+        new_messages = [
+            message for message in transcript[len(prior_transcript):]
+            if message["role"] == "user"
+        ]
         package["transcript"] = transcript
         if new_messages:
             package["post_handoff_messages"] = [
@@ -148,7 +153,7 @@ def human_hold_node(state: OrchestratorState) -> dict:
         )
 
     log_event("human_hold", state, note="conversation owned by human agent; AI muted",
-              new_message_count=len(new_messages) if escalation else 0)
+              new_message_count=len(new_messages))
     return {
         **update,
         "messages": [Message(

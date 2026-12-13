@@ -14,7 +14,7 @@ These turns stay cheap and deterministic:
 from __future__ import annotations
 
 from ..logging_utils import log_event
-from ..state import AgentAttempt, ConvState, DraftReply, Intent, OrchestratorState, transition
+from ..state import DraftReply, Intent, OrchestratorState, draft_update
 
 _GREETING_REPLY = (
     "Hi! Welcome to Ledgerly support — happy to help. "
@@ -67,22 +67,9 @@ def concierge_node(state: OrchestratorState) -> dict:
     else:  # unknown intent -> capability menu, low confidence on purpose
         draft = DraftReply(agent="concierge", content=_CLARIFICATION_MENU, confidence=0.45)
 
-    events = [
-        transition(state.get("conv_state", "ROUTING"), ConvState.AGENT_ACTIVE,
-                   "handled by orchestrator concierge"),
-        transition(ConvState.AGENT_ACTIVE.value, ConvState.GATING,
-                   "concierge produced a draft reply"),
-    ]
     log_event("concierge_reply", state, intent=state.get("current_intent"),
               confidence=draft.confidence)
     return {
-        "conv_state": ConvState.GATING.value,
-        "events": events,
-        "draft": draft,
+        **draft_update(state, draft),
         "awaiting_menu_selection": intent == Intent.UNKNOWN.value and category is None,
-        "agent_attempts": [AgentAttempt(
-            agent=draft.agent,
-            outcome="reply",
-            confidence=draft.confidence,
-        )],
     }

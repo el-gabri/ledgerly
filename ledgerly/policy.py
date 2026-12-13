@@ -16,9 +16,10 @@ _APOSTROPHES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u02bc": "'"})
 
 
 def _normalize(text: str) -> str:
-    """Normalize case, accents, and common apostrophes before policy matching."""
+    """Normalize case, accents, apostrophes and whitespace for policy matching."""
     decomposed = unicodedata.normalize("NFKD", text.casefold().translate(_APOSTROPHES))
-    return "".join(char for char in decomposed if not unicodedata.combining(char))
+    plain = "".join(char for char in decomposed if not unicodedata.combining(char))
+    return " ".join(plain.split())
 
 
 # The order is deliberate: a fraud or legal claim must not be softened into a
@@ -28,12 +29,12 @@ _POLICY_RULES: tuple[tuple[Intent, tuple[re.Pattern[str], ...]], ...] = (
     (
         Intent.FRAUD_CLAIM,
         (
-            re.compile(r"\b(?:unauthorized|unrecognized|stolen|fraud|hacked)\b"),
+            re.compile(r"\b(?:unauthori[sz]ed|unrecogni[sz]ed|stolen|fraud|hacked)\b"),
             re.compile(
                 r"\b(?:do not|don't|dont|did not|didn't|didnt)\s+"
-                r"(?:recognize|recognise|authorize|authorise|make)\b"
+                r"(?:recogni[sz]e|authori[sz]e|make)\b"
             ),
-            re.compile(r"\b(?:not my charge|someone charged|never (?:authorized|made))\b"),
+            re.compile(r"\b(?:not my charge|someone charged|never (?:authori[sz]ed|made))\b"),
             re.compile(
                 r"\b(?:nao (?:reconheco|autorizei|fui eu|fiz)|"
                 r"cartao roubado|fraude|invadiram minha conta)\b"
@@ -52,7 +53,7 @@ _POLICY_RULES: tuple[tuple[Intent, tuple[re.Pattern[str], ...]], ...] = (
         (
             re.compile(r"\b(?:human|real (?:person|agent)|representative)\b"),
             re.compile(
-                r"\b(?:speak|talk) to (?:someone|a (?:person|human|representative))\b"
+                r"\b(?:speak|talk) to (?:someone|an agent|a person)\b"
             ),
             re.compile(r"\b(?:atendente|pessoa real|suporte humano)\b"),
             re.compile(r"\bfalar com (?:alguem|uma pessoa)\b"),

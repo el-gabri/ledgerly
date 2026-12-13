@@ -44,6 +44,17 @@ def test_human_active_short_circuits_ai(conversation):
 def test_per_turn_scratch_fields_reset(conversation):
     state = conversation("How do I close my account?", chaos="vendor_timeout")
     assert state["fallback_attempted"] is True
+    assert state["active_agent"] == "kb"
+    assert [attempt.agent for attempt in state["agent_attempts"]] == ["mock_vendor_llm", "kb"]
     state = conversation("What are the transfer limits?")
     assert state["fallback_attempted"] is False
     assert state["vendor_failure"] is None
+
+
+def test_injection_on_a_non_vendor_turn_expires(conversation):
+    first = conversation("What are the transfer limits?", chaos="vendor_timeout")
+    assert first["messages"][-1].agent == "kb"
+    second = conversation("How do I reset my password?")
+    assert second["messages"][-1].agent == "mock_vendor_llm"
+    assert second["fallback_attempted"] is False
+    assert "FALLBACK" not in states_visited(second)

@@ -81,6 +81,16 @@ def make_router_node(backend: LLMBackend):
             "menu_selection" if menu_intent else
             backend.name
         )
+        # Only the immediate reply to a deposit prompt can supply a bare date.
+        deposit_date = False
+        if state.get("pending_lookup") == "deposit" and intent in (Intent.UNKNOWN, Intent.ACCOUNT):
+            deposit_date = bool(re.fullmatch(
+                r"(?:on\s+)?\d{4}-\d{2}-\d{2}[.!]?", text.strip(), re.IGNORECASE
+            ))
+            if deposit_date or re.search(r"\bdeposit\b", text, re.IGNORECASE):
+                intent = Intent.ACCOUNT
+                decided_by = "deposit_follow_up"
+
         selected_category = state.get("selected_category")
         if intent is Intent.UNKNOWN and selected_category in _CATEGORY_TOPICS:
             if re.search(_CATEGORY_TOPICS[selected_category], text, re.IGNORECASE):
@@ -93,6 +103,7 @@ def make_router_node(backend: LLMBackend):
             "current_intent": intent.value,
             "intent_history": [intent.value],
             "awaiting_menu_selection": False,
+            "pending_lookup": "deposit" if deposit_date else None,
             "selected_category": (
                 menu_intent.value if menu_intent else
                 selected_category if intent is Intent.UNKNOWN else None
