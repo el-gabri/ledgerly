@@ -63,7 +63,7 @@ network. Optional upgrades, each behind the same interface:
 |---|---|
 | `LEDGERLY_LLM_MODE=openai` (+ `OPENAI_API_KEY`) | Real LLM for classification and generation (`pip install openai`) |
 | `LEDGERLY_EMBEDDINGS=st` | Dense-embedding retrieval via sentence-transformers instead of TF-IDF |
-| `LANGCHAIN_TRACING_V2=true` (+ LangSmith key) | Optional LangSmith graph tracing |
+| `LANGSMITH_TRACING=true` (+ `LANGSMITH_API_KEY`) | Trace graph nodes and direct OpenAI calls in LangSmith |
 
 OpenAI initialization/call failures use the offline backend or fallback text.
 Optional embedding initialization/search failures switch to TF-IDF. Vendor
@@ -73,6 +73,31 @@ a weak fallback produces a human handoff.
 The account fixture and KB articles are package resources, so a regular
 `pip install .` also supports `python -m ledgerly.cli` outside the checkout.
 The scripted scenarios and wheel verification script are repository tools.
+
+### LangSmith tracing
+
+Copy the LangSmith settings from `.env.example` into your git-ignored `.env`.
+Set `LANGSMITH_API_KEY` there and change `LANGSMITH_TRACING` to `true`.
+The example targets `https://api.smith.langchain.com`, project and agent ID
+`ledgerly`, and agent environment `local`. Tracing works with either LLM backend.
+
+The CLI reads the process environment. To load `.env` in PowerShell with
+[uv](https://docs.astral.sh/uv/) and the existing virtual environment, run
+
+```powershell
+uv run --cache-dir .venv\.uv-cache --no-project --env-file .env -- .\.venv\Scripts\python.exe -m ledgerly.cli
+```
+
+Send a message, then open the `ledgerly` project in [LangSmith](https://smith.langchain.com/).
+Each `ledgerly.turn` trace shows the nodes that ran. Its `thread_id` matches
+the conversation ID printed by the CLI. Direct OpenAI calls appear under the
+node that made them. The CLI's `/trace` command still shows local events.
+
+Keep `LANGSMITH_HIDE_INPUTS=true` and `LANGSMITH_HIDE_OUTPUTS=true` to omit
+messages, account data and handoff packages from trace inputs and outputs.
+Metadata and errors may still be recorded. Use synthetic data for demos.
+To disable uploads, set `LANGSMITH_TRACING=false` and unset any legacy
+`LANGCHAIN_TRACING_V2` override before starting the CLI.
 
 ## Project layout
 

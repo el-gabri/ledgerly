@@ -143,7 +143,8 @@ def build_app(backend: LLMBackend | None = None,
     builder.add_edge("escalate", END)
     builder.add_edge("human_hold", END)
 
-    return builder.compile(checkpointer=_make_checkpointer())
+    # LangGraph emits one root run per invocation and a child run per node.
+    return builder.compile(checkpointer=_make_checkpointer(), name="ledgerly.turn")
 
 
 def run_turn(app, conversation_id: str, text: str, chaos: str | None = None) -> dict:

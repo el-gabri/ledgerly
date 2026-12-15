@@ -125,9 +125,15 @@ class OpenAIBackend:
     name = "openai"
 
     def __init__(self) -> None:
+        from langsmith.utils import tracing_is_enabled
         from openai import OpenAI  # lazy import: optional dependency
 
         self._client = OpenAI()
+        if tracing_is_enabled():
+            # Direct SDK calls otherwise stay invisible inside their graph nodes.
+            from langsmith.wrappers import wrap_openai
+
+            self._client = wrap_openai(self._client)
         self._offline = OfflineBackend()
 
     def classify_intent(self, text: str) -> Intent:
